@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Skyviewer</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Space+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="page-glow"></div>
+  <main class="layout">
+    <section class="control-panel">
+      <p class="eyebrow">Clear-Sky Sky Map</p>
+      <h1>Enter coordinates and see the sky above them right now.</h1>
+      <p class="intro">
+        This view ignores clouds and approximates the visible sky from latitude, longitude, and time.
+        Bright stars use real coordinates. A faint background field is added for atmosphere.
+      </p>
+
+      <form id="controls" class="controls">
+        <label class="field">
+          <span>Landmark presets</span>
+          <select id="landmark-select" name="landmark">
+            <option value="">Custom coordinates</option>
+          </select>
+        </label>
+        <p class="field-note">
+          Jump straight to iconic landmarks around the world. Picking one fills the coordinates automatically.
+        </p>
+
+        <div class="search-block">
+          <div class="search-shell">
+            <label class="field" for="city-search">
+              <span>City search</span>
+              <input
+                id="city-search"
+                name="city-search"
+                type="search"
+                placeholder="Search city or town"
+                autocomplete="off"
+                spellcheck="false"
+                aria-controls="city-results"
+                aria-expanded="false"
+              >
+            </label>
+            <div id="city-results" class="search-results" role="listbox" aria-label="City search results" hidden></div>
+          </div>
+          <p class="field-note">
+            Search cities worldwide. Selecting one fills the coordinates and keeps its local timezone in view.
+          </p>
+        </div>
+
+        <div class="field-row">
+          <label class="field">
+            <span>Latitude</span>
+            <input id="latitude" name="latitude" type="number" min="-90" max="90" step="0.0001" value="14.5995" required>
+          </label>
+          <label class="field">
+            <span>Longitude</span>
+            <input id="longitude" name="longitude" type="number" min="-180" max="180" step="0.0001" value="120.9842" required>
+          </label>
+        </div>
+
+        <label class="field">
+          <span>Time</span>
+          <input id="datetime" name="datetime" type="datetime-local" required>
+        </label>
+        <p class="field-note">
+          Time is entered in your browser's timezone, then applied as the exact instant for the chosen coordinates.
+        </p>
+
+        <label class="toggle">
+          <input id="live-mode" type="checkbox" checked>
+          <span>Keep synced to the current time</span>
+        </label>
+
+        <div class="button-row">
+          <button type="submit" class="primary">Render sky</button>
+          <button type="button" id="use-location" class="secondary">Use my location</button>
+        </div>
+
+        <p id="status" class="status" role="status" aria-live="polite"></p>
+      </form>
+
+      <section class="summary-grid" aria-label="Sky summary">
+        <article class="summary-card">
+          <p class="summary-label">Time snapshot</p>
+          <p id="selected-instant" class="summary-value">Waiting for input</p>
+        </article>
+        <article class="summary-card">
+          <p class="summary-label">Sun</p>
+          <p id="sun-summary" class="summary-value">-</p>
+        </article>
+        <article class="summary-card">
+          <p class="summary-label">Moon</p>
+          <p id="moon-summary" class="summary-value">-</p>
+        </article>
+        <article class="summary-card">
+          <p class="summary-label">Visible highlights</p>
+          <p id="highlights-summary" class="summary-value">-</p>
+        </article>
+      </section>
+    </section>
+
+    <section class="viewer-panel">
+      <div class="viewer-header">
+        <div>
+          <p class="eyebrow">All-Sky Dome</p>
+          <h2>North is at the top, horizon is the outer rim, zenith is the center.</h2>
+        </div>
+        <p class="viewer-note">No clouds, no light pollution model, and no terrain blocking.</p>
+      </div>
+
+      <div class="canvas-shell">
+        <canvas id="sky-canvas" width="900" height="900" aria-label="Sky map visualization"></canvas>
+      </div>
+
+      <div class="legend">
+        <span><i class="legend-dot sun-dot"></i>Sun</span>
+        <span><i class="legend-dot moon-dot"></i>Moon</span>
+        <span><i class="legend-dot star-dot"></i>Bright star</span>
+        <span><i class="legend-line"></i>Constellation trace</span>
+      </div>
+    </section>
+  </main>
+
+  <script src="./app.js"></script>
+</body>
+</html>
