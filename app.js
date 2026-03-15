@@ -1,7 +1,9 @@
 "use strict";
 
 const GEOCODING_ENDPOINT = "https://geocoding-api.open-meteo.com/v1/search";
+const TIMEZONE_LOOKUP_ENDPOINT = "https://api.open-meteo.com/v1/forecast";
 const CITY_SEARCH_RESULT_LIMIT = 8;
+const LOCATION_CLOCK_REFRESH_MS = 30000;
 
 const BRIGHT_STARS = [
   { name: "Sirius", ra: 6.7525, dec: -16.7161, mag: -1.46 },
@@ -199,13 +201,23 @@ const skyTooltipLabelEl = document.querySelector("#sky-tooltip-label");
 const skyTooltipMetaEl = document.querySelector("#sky-tooltip-meta");
 
 let liveTimer = null;
+let locationClockTimer = null;
 let lastRenderState = null;
+let lastRenderContext = { activeCity: null };
 let selectedCity = null;
 let citySearchResults = [];
 let citySearchActiveIndex = -1;
 let citySearchDebounceTimer = null;
 let citySearchAbortController = null;
+let locationTimeZoneAbortController = null;
 let hoverTargets = { starTargets: [], constellationTargets: [] };
+let locationTimeZoneState = {
+  key: "",
+  status: "idle",
+  timeZone: "",
+  abbreviation: ""
+};
+const locationTimeZoneCache = new Map();
 
 window.addEventListener("error", (event) => {
   statusEl.textContent = `Runtime error: ${event.message}`;
@@ -221,6 +233,7 @@ function initialize() {
   populateLandmarkSelect();
   setDateTimeInput(new Date());
   bindEvents();
+  startLocationClock();
   renderFromInputs();
   syncLiveMode();
 }
@@ -596,6 +609,8 @@ function renderFromInputs() {
   const state = computeSkyState(latitude, longitude, date);
   const activeCity = syncSelectedCity(latitude, longitude);
   const matchedLandmark = syncLandmarkSelection(latitude, longitude);
+  lastRenderContext = { activeCity };
+  syncLocationTimeZone(latitude, longitude, activeCity);
   lastRenderState = state;
   drawSky(state);
   updateSummary(state, activeCity);
@@ -617,6 +632,14 @@ function redrawLastState() {
   if (lastRenderState) {
     drawSky(lastRenderState);
   }
+}
+
+function startLocationClock() {
+  if (locationClockTimer) {
+    clearInterval(locationClockTimer);
+  }
+
+  locationClockTimer = window.setInterval(refreshRenderedSummary, LOCATION_CLOCK_REFRESH_MS);
 }
 
 function computeSkyState(latitude, longitude, date) {
@@ -1064,9 +1087,7 @@ function hideSkyTooltip() {
 
 function updateSummary(state, activeCity) {
   const instantLines = [`Your local instant: ${state.date.toLocaleString()} (${formatUtcOffset(state.date)})`];
-  if (activeCity && activeCity.timezone) {
-    instantLines.push(`There: ${formatDateInTimeZone(state.date, activeCity.timezone)} (${activeCity.timezone})`);
-  }
+  instantLines.push(...getLocationTimeLines(state.date, activeCity));
 
   const instantLabel = instantLines.join("\n");
   const sunLabel = `${state.sun.altitude >= 0 ? "Above horizon" : "Below horizon"}, alt ${formatSigned(state.sun.altitude, "°")}, az ${Math.round(state.sun.azimuth)}°`;
@@ -1077,6 +1098,64 @@ function updateSummary(state, activeCity) {
   sunSummaryEl.textContent = sunLabel;
   moonSummaryEl.textContent = moonLabel;
   highlightsSummaryEl.textContent = highlights.length ? highlights.join(", ") : "No bright objects above the horizon.";
+}
+
+function refreshRenderedSummary() {
+  if (lastRenderState) {
+    updateSummary(lastRenderState, lastRenderContext.activeCity);
+  }
+}
+
+function getLocationTimeLines(selectedDate, activeCity) {
+  const timeZoneInfo = getActiveLocationTimeZoneInfo(activeCity);
+  if (timeZoneInfo) {
+    return [
+      `Chosen location then: ${formatDateInTimeZone(selectedDate, timeZoneInfo.timeZone)}${formatTimeZoneLabel(timeZoneInfo)}`,
+      `Chosen location now: ${formatDateInTimeZone(new Date(), timeZoneInfo.timeZone)}${formatTimeZoneLabel(timeZoneInfo)}`
+    ];
+  }
+
+  if (locationTimeZoneState.status === "loading") {
+    return ["Chosen location now: Resolving timezone..."];
+  }
+
+  if (locationTimeZoneState.status === "unavailable") {
+    return ["Chosen location now: Timezone unavailable for these coordinates."];
+  }
+
+  return [];
+}
+
+function getActiveLocationTimeZoneInfo(activeCity) {
+  if (activeCity && activeCity.timezone) {
+    return {
+      timeZone: activeCity.timezone,
+      abbreviation: ""
+    };
+  }
+
+  if (!lastRenderState) {
+    return null;
+  }
+
+  const currentKey = makeCoordinateKey(lastRenderState.latitude, lastRenderState.longitude);
+  if (
+    locationTimeZoneState.status === "resolved" &&
+    locationTimeZoneState.key === currentKey &&
+    locationTimeZoneState.timeZone
+  ) {
+    return {
+      timeZone: locationTimeZoneState.timeZone,
+      abbreviation: locationTimeZoneState.abbreviation
+    };
+  }
+
+  return null;
+}
+
+function formatTimeZoneLabel(timeZoneInfo) {
+  const label = timeZoneInfo.abbreviation || timeZoneInfo.timeZone;
+  return label ? ` (${label})` : "";
 }
 
 function getVisibleHighlights(state) {
@@ -1138,6 +1217,110 @@ function setDateTimeInput(date) {
   const timezoneOffsetMs = date.getTimezoneOffset() * 60000;
   const local = new Date(date.getTime() - timezoneOffsetMs).toISOString().slice(0, 16);
   datetimeInput.value = local;
+}
+
+async function syncLocationTimeZone(latitude, longitude, activeCity) {
+  const key = makeCoordinateKey(latitude, longitude);
+
+  if (activeCity && activeCity.timezone) {
+    if (locationTimeZoneAbortController) {
+      locationTimeZoneAbortController.abort();
+      locationTimeZoneAbortController = null;
+    }
+
+    locationTimeZoneState = {
+      key,
+      status: "resolved",
+      timeZone: activeCity.timezone,
+      abbreviation: ""
+    };
+    locationTimeZoneCache.set(key, {
+      timeZone: activeCity.timezone,
+      abbreviation: ""
+    });
+    return;
+  }
+
+  const cached = locationTimeZoneCache.get(key);
+  if (cached) {
+    if (locationTimeZoneAbortController) {
+      locationTimeZoneAbortController.abort();
+      locationTimeZoneAbortController = null;
+    }
+
+    locationTimeZoneState = {
+      key,
+      status: "resolved",
+      ...cached
+    };
+    return;
+  }
+
+  if (
+    locationTimeZoneState.key === key &&
+    (locationTimeZoneState.status === "loading" || locationTimeZoneState.status === "resolved")
+  ) {
+    return;
+  }
+
+  if (locationTimeZoneAbortController) {
+    locationTimeZoneAbortController.abort();
+  }
+
+  locationTimeZoneState = {
+    key,
+    status: "loading",
+    timeZone: "",
+    abbreviation: ""
+  };
+
+  locationTimeZoneAbortController = new AbortController();
+
+  const url = new URL(TIMEZONE_LOOKUP_ENDPOINT);
+  url.searchParams.set("latitude", latitude.toFixed(4));
+  url.searchParams.set("longitude", longitude.toFixed(4));
+  url.searchParams.set("timezone", "auto");
+  url.searchParams.set("forecast_days", "1");
+
+  try {
+    const response = await fetch(url.toString(), {
+      signal: locationTimeZoneAbortController.signal
+    });
+
+    if (!response.ok) {
+      throw new Error(`Timezone lookup failed with status ${response.status}`);
+    }
+
+    const payload = await response.json();
+    const nextState = {
+      key,
+      status: payload.timezone ? "resolved" : "unavailable",
+      timeZone: payload.timezone || "",
+      abbreviation: payload.timezone_abbreviation || ""
+    };
+
+    locationTimeZoneState = nextState;
+    if (nextState.status === "resolved") {
+      locationTimeZoneCache.set(key, {
+        timeZone: nextState.timeZone,
+        abbreviation: nextState.abbreviation
+      });
+    }
+  } catch (error) {
+    if (error.name === "AbortError") {
+      return;
+    }
+
+    locationTimeZoneState = {
+      key,
+      status: "unavailable",
+      timeZone: "",
+      abbreviation: ""
+    };
+  } finally {
+    locationTimeZoneAbortController = null;
+    refreshRenderedSummary();
+  }
 }
 
 function setStatus(message) {
@@ -1344,6 +1527,10 @@ function clamp(value, min, max) {
 
 function nearlyEqual(a, b) {
   return Math.abs(a - b) < 0.0002;
+}
+
+function makeCoordinateKey(latitude, longitude) {
+  return `${latitude.toFixed(4)},${longitude.toFixed(4)}`;
 }
 
 function normalizeDegrees(value) {
