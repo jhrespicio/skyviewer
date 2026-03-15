@@ -64,7 +64,7 @@
           </label>
         </div>
 
-        <label class="field">
+        <label class="field datetime-field">
           <span>Time</span>
           <input id="datetime" name="datetime" type="datetime-local" required>
         </label>
@@ -116,6 +116,10 @@
 
       <div class="canvas-shell">
         <canvas id="sky-canvas" width="900" height="900" aria-label="Sky map visualization"></canvas>
+        <div id="sky-tooltip" class="sky-tooltip" hidden>
+          <strong id="sky-tooltip-label" class="sky-tooltip-label"></strong>
+          <span id="sky-tooltip-meta" class="sky-tooltip-meta"></span>
+        </div>
       </div>
 
       <div class="legend">

@@ -105,40 +105,76 @@ const LANDMARKS = [
   { id: "uluru", name: "Uluru", place: "Northern Territory, Australia", region: "Oceania", latitude: -25.3444, longitude: 131.0369 }
 ];
 
-const CONSTELLATION_LINES = [
-  ["Betelgeuse", "Bellatrix"],
-  ["Betelgeuse", "Alnilam"],
-  ["Bellatrix", "Mintaka"],
-  ["Mintaka", "Alnilam"],
-  ["Alnilam", "Alnitak"],
-  ["Alnitak", "Saiph"],
-  ["Alnilam", "Rigel"],
-  ["Rigel", "Saiph"],
-  ["Aldebaran", "Elnath"],
-  ["Dubhe", "Merak"],
-  ["Merak", "Phecda"],
-  ["Phecda", "Megrez"],
-  ["Megrez", "Alioth"],
-  ["Alioth", "Mizar"],
-  ["Mizar", "Alkaid"],
-  ["Acrux", "Mimosa"],
-  ["Mimosa", "Gacrux"],
-  ["Mimosa", "Delta Crucis"],
-  ["Delta Crucis", "Acrux"],
-  ["Gacrux", "Epsilon Crucis"],
-  ["Graffias", "Dschubba"],
-  ["Dschubba", "Antares"],
-  ["Antares", "Shaula"],
-  ["Shaula", "Sargas"],
-  ["Alpheratz", "Scheat"],
-  ["Scheat", "Markab"],
-  ["Markab", "Algenib"],
-  ["Algenib", "Alpheratz"],
-  ["Deneb", "Sadr"],
-  ["Sadr", "Albireo"],
-  ["Sadr", "Gienah"]
+const CONSTELLATIONS = [
+  {
+    name: "Orion",
+    lines: [
+      ["Betelgeuse", "Bellatrix"],
+      ["Betelgeuse", "Alnilam"],
+      ["Bellatrix", "Mintaka"],
+      ["Mintaka", "Alnilam"],
+      ["Alnilam", "Alnitak"],
+      ["Alnitak", "Saiph"],
+      ["Alnilam", "Rigel"],
+      ["Rigel", "Saiph"]
+    ]
+  },
+  {
+    name: "Taurus",
+    lines: [
+      ["Aldebaran", "Elnath"]
+    ]
+  },
+  {
+    name: "Ursa Major",
+    lines: [
+      ["Dubhe", "Merak"],
+      ["Merak", "Phecda"],
+      ["Phecda", "Megrez"],
+      ["Megrez", "Alioth"],
+      ["Alioth", "Mizar"],
+      ["Mizar", "Alkaid"]
+    ]
+  },
+  {
+    name: "Crux",
+    lines: [
+      ["Acrux", "Mimosa"],
+      ["Mimosa", "Gacrux"],
+      ["Mimosa", "Delta Crucis"],
+      ["Delta Crucis", "Acrux"],
+      ["Gacrux", "Epsilon Crucis"]
+    ]
+  },
+  {
+    name: "Scorpius",
+    lines: [
+      ["Graffias", "Dschubba"],
+      ["Dschubba", "Antares"],
+      ["Antares", "Shaula"],
+      ["Shaula", "Sargas"]
+    ]
+  },
+  {
+    name: "Pegasus",
+    lines: [
+      ["Alpheratz", "Scheat"],
+      ["Scheat", "Markab"],
+      ["Markab", "Algenib"],
+      ["Algenib", "Alpheratz"]
+    ]
+  },
+  {
+    name: "Cygnus",
+    lines: [
+      ["Deneb", "Sadr"],
+      ["Sadr", "Albireo"],
+      ["Sadr", "Gienah"]
+    ]
+  }
 ];
 
+const STAR_CONSTELLATIONS = buildStarConstellationMap(CONSTELLATIONS);
 const FAINT_STARS = createFaintStars(360, 90210);
 
 const form = document.querySelector("#controls");
@@ -155,8 +191,12 @@ const selectedInstantEl = document.querySelector("#selected-instant");
 const sunSummaryEl = document.querySelector("#sun-summary");
 const moonSummaryEl = document.querySelector("#moon-summary");
 const highlightsSummaryEl = document.querySelector("#highlights-summary");
+const canvasShell = document.querySelector(".canvas-shell");
 const canvas = document.querySelector("#sky-canvas");
 const ctx = canvas.getContext("2d");
+const skyTooltipEl = document.querySelector("#sky-tooltip");
+const skyTooltipLabelEl = document.querySelector("#sky-tooltip-label");
+const skyTooltipMetaEl = document.querySelector("#sky-tooltip-meta");
 
 let liveTimer = null;
 let lastRenderState = null;
@@ -165,6 +205,7 @@ let citySearchResults = [];
 let citySearchActiveIndex = -1;
 let citySearchDebounceTimer = null;
 let citySearchAbortController = null;
+let hoverTargets = { starTargets: [], constellationTargets: [] };
 
 window.addEventListener("error", (event) => {
   statusEl.textContent = `Runtime error: ${event.message}`;
@@ -200,6 +241,8 @@ function bindEvents() {
   longitudeInput.addEventListener("change", renderFromInputs);
   datetimeInput.addEventListener("change", renderFromInputs);
   liveModeInput.addEventListener("change", syncLiveMode);
+  canvas.addEventListener("pointermove", handleCanvasPointerMove);
+  canvas.addEventListener("pointerleave", hideSkyTooltip);
   window.addEventListener("resize", redrawLastState);
 
   useLocationButton.addEventListener("click", () => {
@@ -619,6 +662,8 @@ function drawSky(state) {
   drawBackdrop(width, height, state.sun.altitude);
   drawSkyDome(centerX, centerY, radius, state);
   drawCompass(centerX, centerY, radius);
+  hoverTargets = buildHoverTargets(centerX, centerY, radius, state);
+  hideSkyTooltip();
 }
 
 function drawBackdrop(width, height, sunAltitude) {
@@ -702,23 +747,26 @@ function drawConstellations(centerX, centerY, radius, state) {
     return;
   }
 
+  const starsByName = new Map(state.brightStars.map((star) => [star.name, star]));
   ctx.save();
   ctx.strokeStyle = `rgba(126, 170, 255, ${(state.darkness * 0.55).toFixed(3)})`;
   ctx.lineWidth = 1.25;
 
-  for (const [startName, endName] of CONSTELLATION_LINES) {
-    const start = state.brightStars.find((star) => star.name === startName);
-    const end = state.brightStars.find((star) => star.name === endName);
-    if (!start || !end || start.horizontal.altitude <= 0 || end.horizontal.altitude <= 0) {
-      continue;
-    }
+  for (const constellation of CONSTELLATIONS) {
+    for (const [startName, endName] of constellation.lines) {
+      const start = starsByName.get(startName);
+      const end = starsByName.get(endName);
+      if (!start || !end || start.horizontal.altitude <= 0 || end.horizontal.altitude <= 0) {
+        continue;
+      }
 
-    const a = projectAltAz(start.horizontal.altitude, start.horizontal.azimuth, centerX, centerY, radius);
-    const b = projectAltAz(end.horizontal.altitude, end.horizontal.azimuth, centerX, centerY, radius);
-    ctx.beginPath();
-    ctx.moveTo(a.x, a.y);
-    ctx.lineTo(b.x, b.y);
-    ctx.stroke();
+      const a = projectAltAz(start.horizontal.altitude, start.horizontal.azimuth, centerX, centerY, radius);
+      const b = projectAltAz(end.horizontal.altitude, end.horizontal.azimuth, centerX, centerY, radius);
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+    }
   }
 
   ctx.restore();
@@ -854,6 +902,164 @@ function drawCompass(centerX, centerY, radius) {
   }
 
   ctx.restore();
+}
+
+function buildHoverTargets(centerX, centerY, radius, state) {
+  const starTargets = [];
+  const constellationTargets = [];
+  const starsByName = new Map(state.brightStars.map((star) => [star.name, star]));
+
+  if (state.darkness >= 0.04) {
+    const visibleStars = state.brightStars
+      .filter((star) => star.horizontal.altitude > 0)
+      .sort((a, b) => a.mag - b.mag);
+
+    for (const star of visibleStars) {
+      const alpha = clamp(state.darkness * (1.15 - star.mag / 5), 0, 1);
+      if (alpha < 0.035) {
+        continue;
+      }
+
+      const point = projectAltAz(star.horizontal.altitude, star.horizontal.azimuth, centerX, centerY, radius);
+      const size = clamp(5 - star.mag, 1.4, 5);
+      const constellationNames = STAR_CONSTELLATIONS.get(star.name) || [];
+      starTargets.push({
+        label: star.name,
+        meta: constellationNames.length ? `Star • ${constellationNames.join(", ")}` : "Star",
+        x: point.x,
+        y: point.y,
+        radius: Math.max(10, size * 3)
+      });
+    }
+  }
+
+  if (state.darkness >= 0.2) {
+    for (const constellation of CONSTELLATIONS) {
+      const segments = [];
+
+      for (const [startName, endName] of constellation.lines) {
+        const start = starsByName.get(startName);
+        const end = starsByName.get(endName);
+        if (!start || !end || start.horizontal.altitude <= 0 || end.horizontal.altitude <= 0) {
+          continue;
+        }
+
+        segments.push({
+          a: projectAltAz(start.horizontal.altitude, start.horizontal.azimuth, centerX, centerY, radius),
+          b: projectAltAz(end.horizontal.altitude, end.horizontal.azimuth, centerX, centerY, radius)
+        });
+      }
+
+      if (segments.length > 0) {
+        constellationTargets.push({
+          label: constellation.name,
+          meta: "Constellation",
+          segments,
+          threshold: 10
+        });
+      }
+    }
+  }
+
+  return { starTargets, constellationTargets };
+}
+
+function handleCanvasPointerMove(event) {
+  if (!lastRenderState) {
+    hideSkyTooltip();
+    return;
+  }
+
+  const rect = canvas.getBoundingClientRect();
+  const x = event.clientX - rect.left;
+  const y = event.clientY - rect.top;
+  const target = findHoverTarget(x, y);
+  if (!target) {
+    hideSkyTooltip();
+    return;
+  }
+
+  showSkyTooltip(target, event.clientX, event.clientY);
+}
+
+function findHoverTarget(x, y) {
+  let nearestStar = null;
+  let nearestStarDistance = Infinity;
+
+  for (const target of hoverTargets.starTargets) {
+    const distance = Math.hypot(x - target.x, y - target.y);
+    if (distance <= target.radius && distance < nearestStarDistance) {
+      nearestStar = target;
+      nearestStarDistance = distance;
+    }
+  }
+
+  if (nearestStar) {
+    return nearestStar;
+  }
+
+  let nearestConstellation = null;
+  let nearestConstellationDistance = Infinity;
+
+  for (const target of hoverTargets.constellationTargets) {
+    const distance = distanceToConstellation(x, y, target.segments);
+    if (distance <= target.threshold && distance < nearestConstellationDistance) {
+      nearestConstellation = target;
+      nearestConstellationDistance = distance;
+    }
+  }
+
+  return nearestConstellation;
+}
+
+function distanceToConstellation(x, y, segments) {
+  let nearest = Infinity;
+
+  for (const segment of segments) {
+    nearest = Math.min(
+      nearest,
+      distanceToSegment(x, y, segment.a.x, segment.a.y, segment.b.x, segment.b.y)
+    );
+  }
+
+  return nearest;
+}
+
+function distanceToSegment(px, py, ax, ay, bx, by) {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const lengthSquared = dx * dx + dy * dy;
+  if (lengthSquared === 0) {
+    return Math.hypot(px - ax, py - ay);
+  }
+
+  const projection = clamp(((px - ax) * dx + (py - ay) * dy) / lengthSquared, 0, 1);
+  const closestX = ax + projection * dx;
+  const closestY = ay + projection * dy;
+  return Math.hypot(px - closestX, py - closestY);
+}
+
+function showSkyTooltip(target, clientX, clientY) {
+  skyTooltipLabelEl.textContent = target.label;
+  skyTooltipMetaEl.textContent = target.meta;
+  skyTooltipEl.hidden = false;
+  canvas.style.cursor = "pointer";
+
+  const shellRect = canvasShell.getBoundingClientRect();
+  const tooltipWidth = skyTooltipEl.offsetWidth;
+  const tooltipHeight = skyTooltipEl.offsetHeight;
+  const maxLeft = Math.max(12, canvasShell.clientWidth - tooltipWidth - 12);
+  const maxTop = Math.max(12, canvasShell.clientHeight - tooltipHeight - 12);
+  const left = clamp(clientX - shellRect.left + 14, 12, maxLeft);
+  const top = clamp(clientY - shellRect.top - tooltipHeight - 14, 12, maxTop);
+
+  skyTooltipEl.style.left = `${left}px`;
+  skyTooltipEl.style.top = `${top}px`;
+}
+
+function hideSkyTooltip() {
+  skyTooltipEl.hidden = true;
+  canvas.style.cursor = "";
 }
 
 function updateSummary(state, activeCity) {
@@ -1114,6 +1320,22 @@ function createFaintStars(count, seed) {
     stars.push({ ra, dec, mag });
   }
   return stars;
+}
+
+function buildStarConstellationMap(constellations) {
+  const map = new Map();
+
+  for (const constellation of constellations) {
+    const starNames = new Set(constellation.lines.flat());
+    for (const starName of starNames) {
+      if (!map.has(starName)) {
+        map.set(starName, []);
+      }
+      map.get(starName).push(constellation.name);
+    }
+  }
+
+  return map;
 }
 
 function clamp(value, min, max) {
